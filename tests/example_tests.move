@@ -1,8 +1,12 @@
 #[test_only]
 module move_by_example::example_tests {
     use sui::test_scenario::{Self as ts};
+    use sui::coin::{Self, Coin};
+    use sui::sui::SUI;
+    use sui::clock::{Self, Clock};
     use move_by_example::counter_shared::{Self, Counter};
     use move_by_example::object_basics::{Self, Note};
+    use move_by_example::escrow::{Self, Escrow};
 
     const USER1: address = @0xAAA;
     const USER2: address = @0xBBB;
@@ -68,6 +72,41 @@ module move_by_example::example_tests {
             object_basics::delete_note(note);
         };
 
+        ts::end(scenario);
+    }
+
+    #[test]
+    fun test_escrow_claim_flow() {
+        let mut scenario = ts::begin(USER1);
+        let mut clock = clock::create_for_testing(ts::ctx(&mut scenario));
+        clock::set_for_testing(&mut clock, 1000);
+
+        // USER1 creates escrow locking 500 SUI until timestamp 5000
+        ts::next_tx(&mut scenario, USER1);
+        {
+            let coins = coin::mint_for_testing<SUI>(500, ts::ctx(&mut scenario));
+            escrow::create_escrow(coins, USER2, 5000, ts::ctx(&mut scenario));
+        };
+
+        // Advance clock to 6000 (past unlock)
+        ts::next_tx(&mut scenario, USER2);
+        {
+            clock::set_for_testing(&mut clock, 6000);
+            let mut escrow_obj = ts::take_shared<Escrow<SUI>>(&scenario);
+            escrow::claim(&mut escrow_obj, &clock, ts::ctx(&mut scenario));
+            assert!(escrow::remaining_balance(&escrow_obj) == 0, 4);
+            ts::return_shared(escrow_obj);
+        };
+
+        // USER2 receives 500 SUI
+        ts::next_tx(&mut scenario, USER2);
+        {
+            let coin = ts::take_from_sender<Coin<SUI>>(&scenario);
+            assert!(coin::value(&coin) == 500, 5);
+            ts::return_to_sender(&scenario, coin);
+        };
+
+        clock::destroy_for_testing(clock);
         ts::end(scenario);
     }
 }
